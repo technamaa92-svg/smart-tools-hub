@@ -1,0 +1,63 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Prepare web files
+        run: |
+          mkdir -p www/vendor www/fonts
+          cp "$(ls *.html | head -n 1)" www/index.html
+          curl -fL -o www/vendor/tailwind.js https://cdn.tailwindcss.com/3.4.17
+          curl -fL -o www/vendor/html2canvas.min.js https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js
+          curl -fL -o www/vendor/jspdf.umd.min.js https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js
+          python3 - <<'PY'
+          import re, urllib.request
+          ua = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36'
+          def get(u):
+              return urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': ua})).read()
+          css = get('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap').decode()
+          urls = list(dict.fromkeys(re.findall(r'url\((https://[^)]+)\)', css)))
+          for i, u in enumerate(urls):
+              name = 'cairo-%d.woff2' % i
+              open('www/fonts/' + name, 'wb').write(get(u))
+              css = css.replace(u, name)
+          open('www/fonts/cairo.css', 'w').write(css)
+          PY
+          ls -la www www/vendor www/fonts
+
+      - name: Create Capacitor project
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/filesystem@6 @capacitor/share@6
+          echo '{"appId":"com.merchant.smarttools","appName":"Smart Tools Hub","webDir":"www"}' > capacitor.config.json
+          npx cap add android
+          npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartToolsHub-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
